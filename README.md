@@ -39,8 +39,6 @@ menggunakan konfigurasi Firebase Web App milik Anda.
 
 Aktifkan Email/Password pada Firebase Authentication dan buat Cloud Firestore
 `(default)`. Terapkan isi `firestore.rules` melalui Firebase Console.
-`firebase.json` tersedia untuk deployment aturan melalui Firebase CLI jika
-lingkungan Anda menggunakan metode tersebut.
 
 Perintah pemeriksaan dan export:
 
@@ -75,4 +73,3 @@ Testing -> History/Retest -> Report -> Preview dan Share PDF.
 Akbar Januar Prioatmojo
 Pemegang hak cipta: PT Rekaindo Global Jasa (REKA), (c) 2026.
 "# engtest-mobile"
-"# engtest-mobile" 
