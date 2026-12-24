@@ -1,0 +1,69 @@
+// PT Rekaindo Global Jasa - Akbar Januar Prioatmojo
+// Copyright (c) 2026 PT Rekaindo Global Jasa
+// License terms subject to REKA approval.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owns(uid) { return request.auth != null && request.auth.uid == uid; }
+    function hasRole(uid, role) {
+      return owns(uid) && exists(/databases/$(database)/documents/roles/$(uid))
+        && get(/databases/$(database)/documents/roles/$(uid)).data.role == role;
+    }
+    function isQC(uid) {
+      return owns(uid) && exists(/databases/$(database)/documents/roles/$(uid))
+        && get(/databases/$(database)/documents/roles/$(uid)).data.role == 'QC';
+    }
+    match /roles/{uid} {
+      allow get: if owns(uid);
+      allow list, create, update, delete: if false;
+    }
+    function valid(uid, resultId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['uid','resultId','note','status','revision','updatedAt'])
+        && d.keys().hasOnly(['uid','resultId','note','status','revision','updatedAt'])
+        && d.uid == uid && d.resultId == resultId
+        && resultId.matches('^[A-Za-z0-9_-]{1,128}$')
+        && d.note is string && d.note.size() > 0 && d.note.size() <= 500
+        && d.status in ['OPEN','CLOSED']
+        && d.revision is int && d.revision >= 1
+        && d.updatedAt == request.time;
+    }
+    function validProject(id) {
+      let d = request.resource.data;
+      return id.matches('^project-[A-Za-z0-9_-]{1,72}$')
+        && d.keys().hasOnly(['id','name','phase','revision','forms','updatedBy','updatedAt'])
+        && d.keys().hasAll(['id','name','phase','revision','forms','updatedBy','updatedAt'])
+        && d.id == id && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && d.phase in ['FAT','SAT','COMMISSIONING'] && d.revision is int
+        && d.revision >= 1 && d.revision <= 1000000
+        && d.forms is list && d.forms.size() <= 30
+        && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+    function matchesDraft(id) {
+      let draft = get(/databases/$(database)/documents/projectDrafts/$(id)).data;
+      let d = request.resource.data;
+      return d.id == draft.id && d.name == draft.name && d.phase == draft.phase
+        && d.revision == draft.revision && d.forms == draft.forms && d.forms.size() > 0;
+    }
+    match /projectDrafts/{id} {
+      allow read: if request.auth != null && hasRole(request.auth.uid,'QE');
+      allow create: if request.auth != null && hasRole(request.auth.uid,'QE') && validProject(id) && request.resource.data.revision == 1;
+      allow update: if request.auth != null && hasRole(request.auth.uid,'QE') && validProject(id) && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if false;
+    }
+    match /inspectionProjects/{id} {
+      allow read: if request.auth != null && (hasRole(request.auth.uid,'QE') || hasRole(request.auth.uid,'QC'));
+      allow create: if request.auth != null && hasRole(request.auth.uid,'QE') && validProject(id) && matchesDraft(id);
+      allow update: if request.auth != null && hasRole(request.auth.uid,'QE') && validProject(id) && matchesDraft(id) && request.resource.data.revision > resource.data.revision;
+      allow delete: if false;
+    }
+    // Legacy BUILD18 data remains untouched and outside the current catalogue.
+    match /mycMaster/{id} { allow read, write: if false; }
+    match /users/{uid}/findings/{resultId} {
+      allow read: if isQC(uid);
+      allow create: if isQC(uid) && valid(uid,resultId) && request.resource.data.revision == 1;
+      allow update: if isQC(uid) && valid(uid,resultId) && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if isQC(uid);
+    }
+  }
+}
