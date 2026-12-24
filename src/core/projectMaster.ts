@@ -10,6 +10,7 @@ import {
 import { buildCase, caseInput, clean, TEMPLATES } from "./sheets.ts";
 import type { Phase, ProjectCase, Sheet } from "./types.ts";
 import { REKA_TEMPLATES } from "./rekaTemplates.ts";
+import { trainsetKey, unitKey, type UnitInventoryItem } from "./trainset.ts";
 
 export const PHASES = ["FAT", "SAT", "COMMISSIONING"] as const;
 export type MasterForm = {
@@ -26,6 +27,8 @@ export type ProjectMaster = {
   name: string;
   phase: Phase;
   revision: number;
+  trainsets: string[];
+  unitInventory: UnitInventoryItem[];
   forms: MasterForm[];
 };
 const validId = (v: unknown): v is string =>
@@ -48,6 +51,47 @@ export function validateProject(raw: unknown, strict = false): ProjectMaster {
     p.forms.length > 30
   )
     throw Error("Identitas project tidak valid.");
+  // Older published BUILD19 projects have no trainset inventory; keep them readable.
+  const inputTrainsets = (p as Partial<ProjectMaster>).trainsets ?? [];
+  if (!Array.isArray(inputTrainsets) || inputTrainsets.length > 100)
+    throw Error("Jumlah trainset harus 0 sampai 100.");
+  const trainsets = inputTrainsets.map((v) =>
+    text(v, "Nomor trainset", 80, true),
+  );
+  if (new Set(trainsets.map(trainsetKey)).size !== trainsets.length)
+    throw Error("Nomor trainset harus unik.");
+  const hasInventory = Object.prototype.hasOwnProperty.call(p, "unitInventory");
+  const rawInventory = (p as Partial<ProjectMaster>).unitInventory ?? [];
+  if (!Array.isArray(rawInventory) || rawInventory.length > 500)
+    throw Error("Jumlah unit maksimal 500 per project.");
+  const unitKeys = new Set<string>(),
+    byTrainset = new Map<string, number>();
+  const unitInventory: UnitInventoryItem[] = rawInventory.map((raw) => {
+    if (!raw || typeof raw !== "object") throw Error("Data unit tidak valid.");
+    const trainset = text(raw.trainset, "Trainset unit", 80, true),
+      productNo = text(raw.productNo, "Nomor unit/lambung", 80, true);
+    const key = trainsetKey(trainset),
+      unit = unitKey(trainset, productNo);
+    if (!trainsets.some((number) => trainsetKey(number) === key))
+      throw Error("Unit harus terdaftar pada trainset project.");
+    if (unitKeys.has(unit))
+      throw Error("Nomor unit harus unik dalam trainset.");
+    unitKeys.add(unit);
+    byTrainset.set(key, (byTrainset.get(key) || 0) + 1);
+    if ((byTrainset.get(key) || 0) > 40)
+      throw Error("Maksimal 40 unit per trainset.");
+    return {
+      trainset: trainsets.find((number) => trainsetKey(number) === key)!,
+      productNo,
+    };
+  });
+  // Older published projects remain readable. New publication requires an inventory.
+  if (
+    strict &&
+    hasInventory &&
+    trainsets.some((number) => !byTrainset.has(trainsetKey(number)))
+  )
+    throw Error("Setiap trainset harus memiliki minimal satu unit/lambung.");
   const ids = new Set<string>(),
     docs = new Set<string>();
   const forms = p.forms.map((f) => {
@@ -125,6 +169,8 @@ export function validateProject(raw: unknown, strict = false): ProjectMaster {
     name: text(p.name, "Nama project", 120, true),
     phase: p.phase,
     revision: p.revision,
+    trainsets,
+    unitInventory,
     forms,
   };
   if (JSON.stringify(result).length * 3 > 600000)

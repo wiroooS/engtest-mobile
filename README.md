@@ -27,11 +27,11 @@ inspeksi unit yang sudah terdaftar tetap tersedia pada SQLite secara offline.
 ## Instalasi
 
 ```bash
-npm ci
 cp .env.example .env.local
-npm run typecheck
+npm install
+npx tsc --noEmit
 npm test
-npx expo start -c
+npx expo start
 ```
 
 Di Windows CMD gunakan `copy .env.example .env.local`. Isi file `.env.local`
@@ -39,14 +39,6 @@ menggunakan konfigurasi Firebase Web App milik Anda.
 
 Aktifkan Email/Password pada Firebase Authentication dan buat Cloud Firestore
 `(default)`. Terapkan isi `firestore.rules` melalui Firebase Console.
-
-Perintah pemeriksaan dan export:
-
-```bash
-npm run typecheck
-npm test
-npm run export
-```
 
 ## Alur penggunaan
 

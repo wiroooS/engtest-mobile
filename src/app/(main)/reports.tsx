@@ -6,7 +6,7 @@ import React, { useState, useCallback, useRef } from "react";
 import { Alert, Text } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { Page, Header, Card, Field, Action, s } from "@/components/ui";
-import { useAppSelector, errorText, refresh } from "@/store";
+import { useAppSelector, errorText, refresh, syncQCProgress } from "@/store";
 import {
   finalizeInspection,
   listInspectionReports,
@@ -40,6 +40,7 @@ export default function Reports() {
       setAmendId("");
       setReason("");
       await refresh(user.id);
+      void syncQCProgress();
       await reload();
     } catch (e) {
       Alert.alert("Amendemen", errorText(e));
@@ -65,6 +66,7 @@ export default function Reports() {
       setChecked(blank());
       setApproved(blank());
       await refresh(user.id);
+      void syncQCProgress();
       await reload();
     } catch (e) {
       Alert.alert("Finalisasi", errorText(e));

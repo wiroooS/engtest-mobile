@@ -3,7 +3,7 @@
 // License terms subject to REKA approval.
 export const IDENTITY = {
   name: "ENGTest",
-  version: "0.1.0",
+  version: "1.0.0",
   edition: "QE Project Publication",
   build: 1,
   developer: "Akbar Januar Prioatmojo",

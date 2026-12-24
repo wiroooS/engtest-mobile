@@ -11,7 +11,7 @@ import {
 import React, { useState, useEffect, useRef } from "react";
 import { Alert, Image, Text, View, BackHandler } from "react-native";
 import * as ImagePicker from "expo-image-picker";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   Page,
   Header,
@@ -23,8 +23,20 @@ import {
   C,
   s,
 } from "@/components/ui";
-import { useAppSelector, selectLatest, errorText, refresh } from "@/store";
-import { saveResult } from "@/data/database";
+import {
+  useAppSelector,
+  selectLatest,
+  errorText,
+  refresh,
+  syncQCProgress,
+} from "@/store";
+import { readPublished } from "@/data/projectMaster";
+import { registerQCUnit, saveResult } from "@/data/database";
+import {
+  unitKey,
+  trainsetKey,
+  unitInventoryForTrainset,
+} from "@/core/trainset";
 import { evaluate, summarize, inspectionStatus } from "@/core/catalog";
 import {
   unitLabel,
@@ -32,6 +44,8 @@ import {
   sourceTemplate,
   observationText,
 } from "@/core/sheets";
+import { availableTrainsets, trainsetLabel } from "@/core/trainset";
+import { localProjectId } from "@/core/projectMaster";
 import { photoUri, validatePhoto } from "@/core/evidence";
 
 export default function Testing() {
@@ -44,9 +58,11 @@ export default function Testing() {
       results,
       active,
       locked_sheets,
+      published,
     } = useAppSelector((r) => r.engtest),
     latest = useAppSelector(selectLatest);
-  const [uid, setUid] = useState<string | null>(null),
+  const [trainset, setTrainset] = useState<string | null>(null),
+    [uid, setUid] = useState<string | null>(null),
     [sid, setSid] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null),
     [actual, setActual] = useState(""),
@@ -58,9 +74,15 @@ export default function Testing() {
     [busy, setBusy] = useState(false),
     [picking, setPicking] = useState(false);
   const lock = useRef(false),
-    context = useRef("");
+    context = useRef(""),
+    openedRoute = useRef("");
+  const { unitId: routeUnitId, sheetId: routeSheetId } = useLocalSearchParams<{
+    unitId?: string;
+    sheetId?: string;
+  }>();
   context.current = active + "|" + uid + "|" + sid + "|" + selected;
   useEffect(() => {
+    setTrainset(null);
     setUid(null);
     setSid(null);
     reset();
@@ -68,6 +90,35 @@ export default function Testing() {
   const p = projects.find((p) => p.id === active && !p.archived),
     u = units.find((x) => x.id === uid && x.project_id === p?.id),
     sheet = sheets.find((x) => x.id === sid && x.unit_id === u?.id);
+  const projectUnits = units.filter((x) => x.project_id === p?.id),
+    remote = published.find((x) => localProjectId(x.id) === p?.id),
+    trainsets = availableTrainsets(
+      remote?.trainsets ?? [],
+      projectUnits,
+      p?.id || "",
+    ),
+    selectedTrainset = trainsets.find((g) => g.key === trainset);
+  const plannedUnits = unitInventoryForTrainset(
+    remote?.unitInventory ?? [],
+    selectedTrainset?.number || "",
+  );
+  useEffect(() => {
+    if (!active || !routeUnitId || !routeSheetId) return;
+    const routeKey = active + "|" + routeUnitId + "|" + routeSheetId;
+    if (openedRoute.current === routeKey) return;
+    const routeUnit = units.find(
+      (x) => x.id === routeUnitId && x.project_id === active,
+    );
+    const routeSheet = sheets.find(
+      (x) => x.id === routeSheetId && x.unit_id === routeUnit?.id,
+    );
+    if (!routeUnit || !routeSheet) return;
+    openedRoute.current = routeKey;
+    setTrainset(trainsetKey(routeUnit.trainset));
+    setUid(routeUnit.id);
+    setSid(routeSheet.id);
+    reset();
+  }, [active, routeUnitId, routeSheetId, units, sheets]);
   const items = cases.filter((c) => c.sheet_id === sheet?.id),
     c = items.find((c) => c.id === selected),
     status = c ? evaluate(c, actual) : null;
@@ -98,16 +149,28 @@ export default function Testing() {
       setSid(null);
       setFilter("Semua");
     } else if (uid) setUid(null);
+    else if (trainset !== null) setTrainset(null);
   }
   useFocusEffect(
     React.useCallback(() => {
       const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-        if (!uid) return false;
+        if (!uid && trainset === null) return false;
         back();
         return true;
       });
       return () => sub.remove();
-    }, [uid, sid, selected, actual, note, photo, observed, ncr, versionValues]),
+    }, [
+      uid,
+      trainset,
+      sid,
+      selected,
+      actual,
+      note,
+      photo,
+      observed,
+      ncr,
+      versionValues,
+    ]),
   );
   const visibleItems = items.filter(
     (i) =>
@@ -170,6 +233,50 @@ export default function Testing() {
     setVersionValues({});
     setPhoto(null);
   }
+  async function chooseUnit(number: string) {
+    if (!p || !remote || !user || !selectedTrainset || lock.current) return;
+    const existing = selectedTrainset.units.find(
+      (x) =>
+        unitKey(x.trainset, x.product_no) ===
+        unitKey(selectedTrainset.number, number),
+    );
+    if (existing) {
+      setUid(existing.id);
+      return;
+    }
+    if (
+      !remote.unitInventory.some(
+        (x) =>
+          unitKey(x.trainset, x.productNo) ===
+          unitKey(selectedTrainset.number, number),
+      )
+    ) {
+      Alert.alert(
+        "Unit",
+        "Nomor unit tidak tersedia pada master QE. Muat ulang Project.",
+      );
+      return;
+    }
+    lock.current = true;
+    setBusy(true);
+    try {
+      const latestMaster = await readPublished(user.id, remote.id);
+      const id = await registerQCUnit(
+        user.id,
+        selectedTrainset.number,
+        number,
+        latestMaster,
+      );
+      await refresh(user.id);
+      setUid(id);
+      void syncQCProgress();
+    } catch (e) {
+      Alert.alert("Unit", errorText(e));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
   async function save() {
     if (!p || !c || !user || !status || lock.current || finalized) return;
     lock.current = true;
@@ -189,6 +296,7 @@ export default function Testing() {
       committed = true;
       reset();
       await refresh(user.id);
+      void syncQCProgress();
       Alert.alert(
         "Tersimpan",
         "Hasil " +
@@ -211,7 +319,7 @@ export default function Testing() {
 
   return (
     <Page
-      onBack={uid ? back : undefined}
+      onBack={uid || trainset !== null ? back : undefined}
       footer={
         c ? (
           <View style={{ gap: 6 }}>
@@ -239,8 +347,10 @@ export default function Testing() {
               : sheet
                 ? "Checklist Pengujian"
                 : u
-                  ? "Function Test"
-                  : "Testing"
+                  ? "Pilih Subsystem"
+                  : trainset !== null
+                    ? "Pilih Unit"
+                    : "Pilih Trainset"
           }
           sub={u && !sheet ? unitLabel(u) : undefined}
         />
@@ -260,23 +370,77 @@ export default function Testing() {
         </Card>
       ) : !u ? (
         <>
-          {units
-            .filter((x) => x.project_id === p.id)
-            .map((x) => (
-              <Card key={x.id}>
-                <Text style={s.h2}>{unitLabel(x)}</Text>
-                <Text style={s.caption}>
-                  {sheets.filter((f) => f.unit_id === x.id).length} form
-                  subsystem
-                </Text>
+          {trainset === null ? (
+            trainsets.map((g) => (
+              <Card key={g.key || "legacy"}>
+                <Text style={s.h2}>{trainsetLabel(g.number)}</Text>
+                <Text style={s.caption}>{g.units.length} unit terdaftar</Text>
                 <Action
-                  title="Pilih unit"
+                  title="Pilih trainset"
                   secondary
-                  onPress={() => setUid(x.id)}
+                  onPress={() => setTrainset(g.key)}
                 />
               </Card>
-            ))}
-          {!units.some((x) => x.project_id === p.id) ? (
+            ))
+          ) : (
+            <>
+              <Card>
+                <Text style={s.h2}>
+                  {trainsetLabel(selectedTrainset?.number || "")}
+                </Text>
+                <Action
+                  title="Daftar trainset"
+                  secondary
+                  onPress={() => setTrainset(null)}
+                />
+              </Card>
+              {plannedUnits.map((number) => {
+                const local = selectedTrainset?.units.find(
+                  (x) =>
+                    unitKey(x.trainset, x.product_no) ===
+                    unitKey(selectedTrainset?.number || "", number),
+                );
+                return (
+                  <Card key={number}>
+                    <Text style={s.h2}>{number}</Text>
+                    <Text style={s.caption}>
+                      {local
+                        ? `${sheets.filter((f) => f.unit_id === local.id).length} form subsystem`
+                        : "Unit tersedia di QE, belum dimulai"}
+                    </Text>
+                    <Action
+                      title="Pilih unit"
+                      secondary
+                      disabled={busy}
+                      busy={busy && !local}
+                      onPress={() => void chooseUnit(number)}
+                    />
+                  </Card>
+                );
+              })}
+              {selectedTrainset?.units
+                .filter(
+                  (x) =>
+                    !plannedUnits.some(
+                      (n) =>
+                        unitKey(x.trainset, x.product_no) ===
+                        unitKey(x.trainset, n),
+                    ),
+                )
+                .map((x) => (
+                  <Card key={x.id}>
+                    <Text style={s.h2}>{unitLabel(x)}</Text>
+                    <Text style={s.caption}>Rekaman lokal lama</Text>
+                    <Action
+                      title="Pilih unit"
+                      secondary
+                      onPress={() => setUid(x.id)}
+                    />
+                  </Card>
+                ))}
+            </>
+          )}
+          {!projectUnits.length ? (
             <Card>
               <Text style={s.caption}>Belum ada unit.</Text>
               <Action

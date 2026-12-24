@@ -1,6 +1,3 @@
-// PT Rekaindo Global Jasa - Akbar Januar Prioatmojo
-// Copyright (c) 2026 PT Rekaindo Global Jasa
-// License terms subject to REKA approval.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -31,19 +28,23 @@ service cloud.firestore {
     function validProject(id) {
       let d = request.resource.data;
       return id.matches('^project-[A-Za-z0-9_-]{1,72}$')
-        && d.keys().hasOnly(['id','name','phase','revision','forms','updatedBy','updatedAt'])
-        && d.keys().hasAll(['id','name','phase','revision','forms','updatedBy','updatedAt'])
+        && d.keys().hasOnly(['id','name','phase','revision','forms','trainsets','unitInventory','updatedBy','updatedAt'])
+        && d.keys().hasAll(['id','name','phase','revision','forms','trainsets','unitInventory','updatedBy','updatedAt'])
         && d.id == id && d.name is string && d.name.size() > 0 && d.name.size() <= 120
         && d.phase in ['FAT','SAT','COMMISSIONING'] && d.revision is int
         && d.revision >= 1 && d.revision <= 1000000
         && d.forms is list && d.forms.size() <= 30
+        && d.trainsets is list && d.trainsets.size() <= 100
+        && d.unitInventory is list && d.unitInventory.size() <= 500
         && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
     }
     function matchesDraft(id) {
       let draft = get(/databases/$(database)/documents/projectDrafts/$(id)).data;
       let d = request.resource.data;
       return d.id == draft.id && d.name == draft.name && d.phase == draft.phase
-        && d.revision == draft.revision && d.forms == draft.forms && d.forms.size() > 0;
+        && d.revision == draft.revision && d.forms == draft.forms && d.forms.size() > 0
+        && d.trainsets == draft.trainsets && d.trainsets.size() > 0
+        && d.unitInventory == draft.unitInventory && d.unitInventory.size() >= d.trainsets.size();
     }
     match /projectDrafts/{id} {
       allow read: if request.auth != null && hasRole(request.auth.uid,'QE');
@@ -54,7 +55,41 @@ service cloud.firestore {
     match /inspectionProjects/{id} {
       allow read: if request.auth != null && (hasRole(request.auth.uid,'QE') || hasRole(request.auth.uid,'QC'));
       allow create: if request.auth != null && hasRole(request.auth.uid,'QE') && validProject(id) && matchesDraft(id);
-      allow update: if request.auth != null && hasRole(request.auth.uid,'QE') && validProject(id) && matchesDraft(id) && request.resource.data.revision > resource.data.revision;
+      allow update: if request.auth != null && hasRole(request.auth.uid,'QE') && validProject(id) && matchesDraft(id) && request.resource.data.revision > resource.data.revision
+        && (!resource.data.keys().hasAny(['trainsets']) || request.resource.data.trainsets.hasAll(resource.data.trainsets))
+        && (!resource.data.keys().hasAny(['unitInventory']) || request.resource.data.unitInventory.hasAll(resource.data.unitInventory));
+      allow delete: if false;
+    }
+    function validProgress(projectId, unitId) {
+      let d = request.resource.data;
+      return projectId.matches('^project-[A-Za-z0-9_-]{1,72}$')
+        && unitId.matches('^[A-Za-z0-9_-]{1,128}$')
+        && d.keys().hasAll(['projectId','unitId','qcUid','qcName','trainset','productNo','total','pass','fail','pending','formsTotal','formsFinalized','updatedAt'])
+        && d.keys().hasOnly(['projectId','unitId','qcUid','qcName','trainset','productNo','total','pass','fail','pending','formsTotal','formsFinalized','updatedAt'])
+        && d.projectId == projectId && d.unitId == unitId && d.qcUid == request.auth.uid
+        && d.qcName is string && d.qcName.size() > 0 && d.qcName.size() <= 120
+        && d.trainset is string && d.trainset.size() > 0 && d.trainset.size() <= 80
+        && d.productNo is string && d.productNo.size() > 0 && d.productNo.size() <= 80
+        && exists(/databases/$(database)/documents/inspectionProjects/$(projectId))
+        && get(/databases/$(database)/documents/inspectionProjects/$(projectId)).data.trainsets.hasAny([d.trainset])
+        && (!get(/databases/$(database)/documents/inspectionProjects/$(projectId)).data.keys().hasAny(['unitInventory'])
+          || get(/databases/$(database)/documents/inspectionProjects/$(projectId)).data.unitInventory.hasAny([{'trainset': d.trainset, 'productNo': d.productNo}]))
+        && d.total is int && d.total >= 0 && d.total <= 10000
+        && d.pass is int && d.pass >= 0 && d.fail is int && d.fail >= 0
+        && d.pending is int && d.pending >= 0 && d.pass + d.fail + d.pending == d.total
+        && d.formsTotal is int && d.formsTotal >= 0 && d.formsTotal <= 30
+        && d.formsFinalized is int && d.formsFinalized >= 0 && d.formsFinalized <= d.formsTotal
+        && d.updatedAt == request.time;
+    }
+    match /inspectionProgress/{projectId}/units/{unitId} {
+      allow get, list: if request.auth != null && hasRole(request.auth.uid,'QE');
+      allow create: if request.auth != null && hasRole(request.auth.uid,'QC') && validProgress(projectId, unitId);
+      allow update: if request.auth != null && hasRole(request.auth.uid,'QC') && validProgress(projectId, unitId)
+        && resource.data.qcUid == request.auth.uid
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.unitId == resource.data.unitId
+        && request.resource.data.trainset == resource.data.trainset
+        && request.resource.data.productNo == resource.data.productNo;
       allow delete: if false;
     }
     // Legacy BUILD18 data remains untouched and outside the current catalogue.

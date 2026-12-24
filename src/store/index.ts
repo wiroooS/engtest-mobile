@@ -16,6 +16,10 @@ import type { Role } from "@/core/access";
 import { listPublished } from "@/data/projectMaster";
 import type { ProjectMaster } from "@/core/projectMaster";
 import { loadDataset, getProfile, saveProfile } from "@/data/database";
+import { buildUnitProgress } from "@/core/progress";
+import { publishUnitProgress } from "@/data/progress";
+import { localProjectId } from "@/core/projectMaster";
+import { trainsetKey } from "@/core/trainset";
 
 type Account = { uid: string; email: string };
 type State = Dataset & {
@@ -31,6 +35,8 @@ type State = Dataset & {
   catalogBusy: boolean;
   catalogLoaded: boolean;
   catalogError: string | null;
+  progressSync: "idle" | "syncing" | "synced" | "error";
+  progressError: string | null;
 };
 const initial: State = {
   user: null,
@@ -45,6 +51,8 @@ const initial: State = {
   catalogBusy: false,
   catalogLoaded: false,
   catalogError: null,
+  progressSync: "idle",
+  progressError: null,
   projects: [],
   units: [],
   sheets: [],
@@ -123,6 +131,19 @@ const slice = createSlice({
       s.catalogError = a.payload.error;
       if (a.payload.projects) s.published = a.payload.projects;
     },
+    setProgressSync(
+      s,
+      a: PayloadAction<{
+        generation: number;
+        status: "idle" | "syncing" | "synced" | "error";
+        error: string | null;
+      }>,
+    ) {
+      if (s.generation === a.payload.generation) {
+        s.progressSync = a.payload.status;
+        s.progressError = a.payload.error;
+      }
+    },
     setActive(s, a: PayloadAction<string>) {
       if (s.projects.some((p) => p.id === a.payload && !p.archived))
         s.active = a.payload;
@@ -139,6 +160,7 @@ export const {
   setCatalogLoading,
   setCatalog,
   setActive,
+  setProgressSync,
 } = slice.actions;
 type Root = ReturnType<typeof store.getState>;
 export const useAppSelector = useSelector.withTypes<Root>();
@@ -229,6 +251,73 @@ export async function updateProfile(input: { name: string; email: string }) {
   await hydrate(profile, generation);
 }
 
+let syncInFlight: Promise<void> | null = null;
+export function syncQCProgress(): Promise<void> {
+  if (syncInFlight) return syncInFlight;
+  const state = store.getState().engtest,
+    owner = state.account?.uid,
+    generation = state.generation;
+  if (!owner || state.role !== "QC" || !state.user || !state.published.length)
+    return Promise.resolve();
+  const user = state.user,
+    catalog = state.published;
+  const work = (async () => {
+    store.dispatch(
+      setProgressSync({ generation, status: "syncing", error: null }),
+    );
+    try {
+      const data = await loadDataset(owner);
+      for (const master of catalog) {
+        const pid = localProjectId(master.id);
+        for (const unit of data.units.filter(
+          (u) =>
+            u.project_id === pid &&
+            master.trainsets.some(
+              (x) => trainsetKey(x) === trainsetKey(u.trainset),
+            ),
+        )) {
+          if (!current(owner, generation)) return;
+          const canonical = master.trainsets.find(
+            (x) => trainsetKey(x) === trainsetKey(unit.trainset),
+          )!;
+          const payload = {
+            ...buildUnitProgress(data, unit, master.id, owner, user.name),
+            trainset: canonical,
+          };
+          const cacheKey = "engtest.progress." + owner + "." + unit.id;
+          const checksum = JSON.stringify(payload);
+          let previous: string | null = null;
+          try {
+            previous = await AsyncStorage.getItem(cacheKey);
+          } catch {
+            /* Cache is optional. */
+          }
+          if (previous === checksum) continue;
+          await publishUnitProgress(owner, payload);
+          try {
+            await AsyncStorage.setItem(cacheKey, checksum);
+          } catch {
+            /* A later focus can retry. */
+          }
+        }
+      }
+      if (current(owner, generation))
+        store.dispatch(
+          setProgressSync({ generation, status: "synced", error: null }),
+        );
+    } catch (e) {
+      if (current(owner, generation))
+        store.dispatch(
+          setProgressSync({ generation, status: "error", error: errorText(e) }),
+        );
+    }
+  })();
+  syncInFlight = work.finally(() => {
+    syncInFlight = null;
+  });
+  return syncInFlight;
+}
+
 export async function syncPublished() {
   const state = store.getState().engtest,
     owner = state.account?.uid,
@@ -246,8 +335,10 @@ export async function syncPublished() {
         );
       }),
     ]);
-    if (current(owner, generation))
+    if (current(owner, generation)) {
       store.dispatch(setCatalog({ generation, projects, error: null }));
+      void syncQCProgress();
+    }
   } catch (e) {
     if (current(owner, generation))
       store.dispatch(setCatalog({ generation, error: errorText(e) }));

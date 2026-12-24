@@ -9,7 +9,6 @@ import {
   Page,
   Header,
   Card,
-  Field,
   Action,
   s,
   Badge,
@@ -22,42 +21,23 @@ import {
   errorText,
   selectProject,
   syncPublished,
+  syncQCProgress,
 } from "@/store";
 import { readPublished } from "@/data/projectMaster";
 import { localProjectId } from "@/core/projectMaster";
 import { masterRevision } from "@/core/master";
 import { registerQCUnit } from "@/data/database";
 import { unitLabel } from "@/core/sheets";
+import {
+  availableTrainsets,
+  trainsetKey,
+  trainsetLabel,
+  unitKey,
+  unitInventoryForTrainset,
+} from "@/core/trainset";
+import { summarizePlannedTrainset, buildUnitProgress } from "@/core/progress";
 import { summarize, inspectionStatus } from "@/core/catalog";
 
-function UnitEditor({
-  busy,
-  cancel,
-  save,
-}: {
-  busy: boolean;
-  cancel: () => void;
-  save: (trainset: string, product: string) => void;
-}) {
-  const [trainset, setTrainset] = useState(""),
-    [product, setProduct] = useState("");
-  return (
-    <Card>
-      <Text style={s.h2}>Tambah unit / kereta</Text>
-      <Text style={s.strong}>Trainset (opsional)</Text>
-      <Field value={trainset} onChangeText={setTrainset} maxLength={80} />
-      <Text style={s.strong}>Nomor unit / lambung</Text>
-      <Field value={product} onChangeText={setProduct} maxLength={80} />
-      <Action
-        title="Simpan unit"
-        busy={busy}
-        disabled={!product.trim()}
-        onPress={() => save(trainset, product)}
-      />
-      <Action title="Batal" secondary disabled={busy} onPress={cancel} />
-    </Card>
-  );
-}
 export default function Projects() {
   const {
     user,
@@ -70,33 +50,91 @@ export default function Projects() {
     catalogBusy,
     catalogLoaded,
     catalogError,
+    progressSync,
+    progressError,
   } = useAppSelector((r) => r.engtest);
   const [pid, setPid] = useState<string | null>(null),
+    [trainset, setTrainset] = useState<string | null>(null),
     [uid, setUid] = useState<string | null>(null),
     [sid, setSid] = useState<string | null>(null),
-    [adding, setAdding] = useState(false),
     [busy, setBusy] = useState(false);
   const lock = useRef(false);
   useFocusEffect(
     useCallback(() => {
+      setPid(null);
+      setTrainset(null);
+      setUid(null);
+      setSid(null);
+
       void syncPublished();
+      void syncQCProgress();
     }, [user?.id]),
   );
   const remote = published.find((p) => localProjectId(p.id) === pid),
-    p = projects.find((x) => x.id === pid && !x.archived),
-    u = units.find((x) => x.id === uid && x.project_id === pid),
+    p = projects.find((x) => x.id === pid && !x.archived);
+  const groups = availableTrainsets(remote?.trainsets ?? [], units, pid || ""),
+    selectedGroup = groups.find((g) => g.key === trainset);
+  const plannedUnits = unitInventoryForTrainset(
+    remote?.unitInventory ?? [],
+    selectedGroup?.number || "",
+  );
+  const mandatoryCount =
+    remote?.forms.reduce(
+      (n, f) => n + f.items.filter((i) => !i.conditional).length,
+      0,
+    ) ?? 0;
+  const localRecords = units
+    .filter((x) => x.project_id === pid)
+    .map((u) =>
+      buildUnitProgress(
+        { projects, units, sheets, cases, results, locked_sheets: [] },
+        u,
+        remote?.id || "",
+        user?.id || "",
+        user?.name || "",
+      ),
+    );
+  const u = units.find((x) => x.id === uid && x.project_id === pid),
     sheet = sheets.find((x) => x.id === sid && x.unit_id === u?.id);
-  async function add(trainset: string, product: string) {
-    if (!user || !remote || lock.current) return;
+  const legacy = projects.filter(
+    (x) =>
+      !x.archived &&
+      !published.some((r) => localProjectId(r.id) === x.id) &&
+      units.some((u) => u.project_id === x.id),
+  );
+
+  function openProject(id: string) {
+    setPid(id);
+    setTrainset(null);
+    setUid(null);
+    setSid(null);
+    if (user && projects.some((x) => x.id === id))
+      void selectProject(user.id, id);
+  }
+  async function add(product: string) {
+    if (
+      !user ||
+      !remote ||
+      !selectedGroup ||
+      !remote.trainsets.some((t) => trainsetKey(t) === selectedGroup.key) ||
+      lock.current
+    )
+      return;
     lock.current = true;
     setBusy(true);
     try {
       const latest = await readPublished(user.id, remote.id);
-      const id = await registerQCUnit(user.id, trainset, product, latest);
+      const id = await registerQCUnit(
+        user.id,
+        selectedGroup.number,
+        product,
+        latest,
+      );
       await refresh(user.id);
       await selectProject(user.id, localProjectId(latest.id));
+      setTrainset(trainsetKey(selectedGroup.number));
       setUid(id);
-      setAdding(false);
+      void syncQCProgress();
     } catch (e) {
       Alert.alert("Unit", errorText(e));
     } finally {
@@ -106,17 +144,24 @@ export default function Projects() {
   }
   function back() {
     if (busy) return;
-    if (adding) setAdding(false);
-    else if (sheet) setSid(null);
-    else if (u) setUid(null);
-    else setPid(null);
+
+    if (sid !== null) {
+      setSid(null);
+    } else if (uid !== null) {
+      setUid(null);
+      setSid(null);
+    } else if (trainset !== null) {
+      setTrainset(null);
+      setUid(null);
+      setSid(null);
+    } else {
+      setPid(null);
+      setTrainset(null);
+      setUid(null);
+      setSid(null);
+    }
   }
-  const legacy = projects.filter(
-    (x) =>
-      !x.archived &&
-      !published.some((r) => localProjectId(r.id) === x.id) &&
-      units.some((u) => u.project_id === x.id),
-  );
+
   return (
     <Page
       onBack={pid ? back : undefined}
@@ -126,10 +171,12 @@ export default function Projects() {
             sheet
               ? "Test Checklist"
               : u
-                ? "Form Subsystem"
-                : remote?.name || p?.name || "Project"
+                ? "Pilih Subsystem"
+                : trainset !== null
+                  ? trainsetLabel(selectedGroup?.number || "")
+                  : remote?.name || p?.name || "Project"
           }
-          sub={u && !sheet && !adding ? unitLabel(u) : undefined}
+          sub={u && !sheet ? unitLabel(u) : undefined}
         />
       }
     >
@@ -161,14 +208,7 @@ export default function Projects() {
               </Text>
               <Action
                 title="Buka project"
-                onPress={() => {
-                  setPid(localProjectId(r.id));
-                  if (
-                    user &&
-                    projects.some((x) => x.id === localProjectId(r.id))
-                  )
-                    void selectProject(user.id, localProjectId(r.id));
-                }}
+                onPress={() => openProject(localProjectId(r.id))}
               />
             </Card>
           ))}
@@ -179,20 +219,11 @@ export default function Projects() {
               <Action
                 title="Buka unit tersimpan"
                 secondary
-                onPress={() => {
-                  setPid(r.id);
-                  if (user) void selectProject(user.id, r.id);
-                }}
+                onPress={() => openProject(r.id)}
               />
             </Card>
           ))}
         </>
-      ) : adding ? (
-        <UnitEditor
-          busy={busy}
-          cancel={() => setAdding(false)}
-          save={(t, n) => void add(t, n)}
-        />
       ) : sheet ? (
         <>
           <Card>
@@ -203,7 +234,12 @@ export default function Projects() {
             </Text>
             <Action
               title="Buka Testing"
-              onPress={() => router.push("/testing")}
+              onPress={() =>
+                router.push({
+                  pathname: "/testing",
+                  params: { unitId: u!.id, sheetId: sheet.id },
+                })
+              }
             />
           </Card>
           {cases
@@ -245,20 +281,49 @@ export default function Projects() {
               );
             })}
         </>
-      ) : (
+      ) : trainset !== null ? (
         <>
-          {remote ? (
-            <Action
-              title="Tambah unit"
-              disabled={busy || !!catalogError}
-              onPress={() => setAdding(true)}
-            />
-          ) : null}
-          {units
-            .filter((x) => x.project_id === pid)
+          {plannedUnits.map((number) => {
+            const local = selectedGroup?.units.find(
+              (x) =>
+                unitKey(x.trainset, x.product_no) ===
+                unitKey(selectedGroup?.number || "", number),
+            );
+            return (
+              <Card key={number}>
+                <Text style={s.h2}>{number}</Text>
+                <Text style={s.caption}>
+                  {local
+                    ? "Inspeksi tersedia di perangkat"
+                    : "Unit dari master QE · belum dimulai"}
+                </Text>
+                <Action
+                  title="Pilih unit"
+                  disabled={busy || (!local && !!catalogError)}
+                  busy={busy && !local}
+                  onPress={() => {
+                    if (local) {
+                      if (user) void selectProject(user.id, pid);
+                      setUid(local.id);
+                    } else void add(number);
+                  }}
+                />
+              </Card>
+            );
+          })}
+          {selectedGroup?.units
+            .filter(
+              (x) =>
+                !plannedUnits.some(
+                  (n) =>
+                    unitKey(x.trainset, x.product_no) ===
+                    unitKey(x.trainset, n),
+                ),
+            )
             .map((x) => (
               <Card key={x.id}>
                 <Text style={s.h2}>{unitLabel(x)}</Text>
+                <Text style={s.caption}>Rekaman lokal lama</Text>
                 <Action
                   title="Buka unit"
                   onPress={() => {
@@ -268,10 +333,71 @@ export default function Projects() {
                 />
               </Card>
             ))}
-          {remote && !units.some((x) => x.project_id === pid) ? (
-            <Text style={s.caption}>Belum ada unit.</Text>
+          {!plannedUnits.length && !selectedGroup?.units.length ? (
+            <Card>
+              <Text style={s.caption}>
+                Belum ada unit pada trainset ini. QE perlu menambahkan nomor
+                unit dan memublikasikan revisi project.
+              </Text>
+            </Card>
           ) : null}
-          <Action title="Daftar project" secondary onPress={back} />
+          <Action
+            title="Daftar trainset"
+            secondary
+            onPress={() => {
+              setTrainset(null);
+              setUid(null);
+              setSid(null);
+            }}
+          />
+        </>
+      ) : (
+        <>
+          {remote && progressSync === "error" ? (
+            <Text style={{ color: C.fail }}>
+              Ringkasan progres belum terkirim ke QE: {progressError}
+            </Text>
+          ) : null}
+          {!groups.length ? (
+            <Card>
+              <Text style={s.h2}>Belum ada trainset</Text>
+              <Text style={s.caption}>
+                Menunggu QE menetapkan daftar trainset.
+              </Text>
+            </Card>
+          ) : null}
+          {groups.map((g) => {
+            const st = summarizePlannedTrainset(
+              g.number,
+              remote?.unitInventory ?? [],
+              localRecords,
+              mandatoryCount,
+              remote?.forms.length ?? 0,
+            );
+            return (
+              <Card key={g.key || "legacy"}>
+                <Text style={s.h2}>{trainsetLabel(g.number)}</Text>
+                <Text style={s.caption}>
+                  {st.registered}/{st.units} unit dimulai ·{" "}
+                  {Math.round(st.progress * 100)}% selesai
+                </Text>
+                <Action
+                  title="Pilih trainset"
+                  onPress={() => setTrainset(g.key)}
+                />
+              </Card>
+            );
+          })}
+          <Action
+            title="Daftar project"
+            secondary
+            onPress={() => {
+              setPid(null);
+              setTrainset(null);
+              setUid(null);
+              setSid(null);
+            }}
+          />
         </>
       )}
     </Page>

@@ -25,6 +25,13 @@ import {
 import { MASTER_IDS, type MasterId, type MasterItem } from "@/core/master";
 import { TEMPLATES } from "@/core/sheets";
 import {
+  expandTrainsetCount,
+  trainsetKey,
+  trainsetLabel,
+  unitKey,
+  unitInventoryForTrainset,
+} from "@/core/trainset";
+import {
   listDrafts,
   listPublished,
   publishDraft,
@@ -37,6 +44,8 @@ const newProject = (): ProjectMaster => ({
   name: "",
   phase: "FAT",
   revision: 0,
+  trainsets: [],
+  unitInventory: [],
   forms: [],
 });
 const newForm = (): MasterForm => ({
@@ -67,6 +76,10 @@ export default function MasterScreen() {
     [dirty, setDirty] = useState(false),
     [form, setForm] = useState<MasterForm | null>(null),
     [item, setItem] = useState<MasterItem | null>(null);
+  const [targetCount, setTargetCount] = useState("1"),
+    [trainsetNumber, setTrainsetNumber] = useState("");
+  const [editingUnits, setEditingUnits] = useState<string | null>(null),
+    [unitNumber, setUnitNumber] = useState("");
   const [importing, setImporting] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -104,6 +117,97 @@ export default function MasterScreen() {
   function change(next: ProjectMaster) {
     setProject(next);
     setDirty(true);
+  }
+  function setCount() {
+    if (!project) return;
+    try {
+      const next = expandTrainsetCount(project.trainsets, Number(targetCount));
+      change({ ...project, trainsets: next });
+      setError("");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  function addTrainset() {
+    if (!project) return;
+    const number = trainsetNumber.trim();
+    if (
+      !number ||
+      number.length > 80 ||
+      project.trainsets.some((t) => trainsetKey(t) === trainsetKey(number)) ||
+      project.trainsets.length >= 100
+    ) {
+      setError("Nomor trainset kosong, duplikat, atau batas 100 tercapai.");
+      return;
+    }
+    change({ ...project, trainsets: [...project.trainsets, number] });
+    setTrainsetNumber("");
+    setTargetCount(String(project.trainsets.length + 1));
+    setError("");
+  }
+  function removeTrainset(number: string) {
+    if (!project) return;
+    if (
+      published
+        .find((p) => p.id === project.id)
+        ?.trainsets.some((t) => trainsetKey(t) === trainsetKey(number))
+    ) {
+      setError("Trainset yang sudah terbit tidak dapat dihapus.");
+      return;
+    }
+    const next = project.trainsets.filter(
+      (t) => trainsetKey(t) !== trainsetKey(number),
+    );
+    change({
+      ...project,
+      trainsets: next,
+      unitInventory: project.unitInventory.filter(
+        (u) => trainsetKey(u.trainset) !== trainsetKey(number),
+      ),
+    });
+    setTargetCount(String(next.length));
+    if (editingUnits === number) setEditingUnits(null);
+  }
+  function addUnit() {
+    if (!project || !editingUnits) return;
+    const number = unitNumber.trim();
+    if (!number || number.length > 80) {
+      setError("Masukkan nomor unit/lambung yang valid.");
+      return;
+    }
+    const next = {
+      ...project,
+      unitInventory: [
+        ...project.unitInventory,
+        { trainset: editingUnits, productNo: number },
+      ],
+    };
+    try {
+      validateProject({ ...next, name: next.name || "Draf" });
+      change(next);
+      setUnitNumber("");
+      setError("");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+  function removeUnit(trainset: string, number: string) {
+    if (!project) return;
+    const key = unitKey(trainset, number);
+    if (
+      published
+        .find((p) => p.id === project.id)
+        ?.unitInventory.some((i) => unitKey(i.trainset, i.productNo) === key)
+    ) {
+      setError("Unit yang sudah dipublikasikan tidak dapat dihapus.");
+      return;
+    }
+    change({
+      ...project,
+      unitInventory: project.unitInventory.filter(
+        (i) => unitKey(i.trainset, i.productNo) !== key,
+      ),
+    });
   }
   function leave() {
     if (lock.current) return;
@@ -229,6 +333,9 @@ export default function MasterScreen() {
             disabled={busy}
             onPress={() => {
               setProject(newProject());
+              setTargetCount("1");
+              setEditingUnits(null);
+              setUnitNumber("");
               setDirty(true);
             }}
           />
@@ -247,7 +354,8 @@ export default function MasterScreen() {
             <Card key={p.id}>
               <Text style={s.h2}>{p.name}</Text>
               <Text style={s.caption}>
-                {p.phase} · {p.forms.length} subsystem ·{" "}
+                {p.phase} · {p.trainsets.length} trainset ·{" "}
+                {p.unitInventory.length} unit · {p.forms.length} subsystem ·{" "}
                 {published.some((x) => x.id === p.id)
                   ? "Terbit rev. " +
                     published.find((x) => x.id === p.id)?.revision
@@ -259,6 +367,9 @@ export default function MasterScreen() {
                 disabled={busy}
                 onPress={() => {
                   setProject(p);
+                  setTargetCount(String(p.trainsets.length));
+                  setEditingUnits(null);
+                  setUnitNumber("");
                   setDirty(false);
                 }}
               />
@@ -460,6 +571,142 @@ export default function MasterScreen() {
               Draf rev. {project.revision} ·{" "}
               {status ? "Terbit rev. " + status : "Belum terbit"}
             </Text>
+            <Text style={s.h2}>Daftar trainset</Text>
+            <Text style={s.strong}>Jumlah trainset</Text>
+            <Field
+              keyboardType="number-pad"
+              accessibilityLabel="Jumlah trainset"
+              value={targetCount}
+              onChangeText={(v) => {
+                if (/^\d{0,3}$/.test(v)) setTargetCount(v);
+              }}
+              maxLength={3}
+            />
+            <Action
+              title="Terapkan jumlah"
+              secondary
+              disabled={busy || !targetCount || Number(targetCount) > 100}
+              onPress={setCount}
+            />
+            <Text style={s.strong}>Tambahkan nomor trainset khusus</Text>
+            <Field
+              value={trainsetNumber}
+              onChangeText={setTrainsetNumber}
+              placeholder="Contoh: TS-A"
+              maxLength={80}
+            />
+            <Action
+              title="Tambah trainset"
+              secondary
+              disabled={busy || !trainsetNumber.trim()}
+              onPress={addTrainset}
+            />
+            {project.trainsets.map((number) => (
+              <View
+                key={number}
+                style={{
+                  gap: 7,
+                  paddingVertical: 9,
+                  borderTopWidth: 1,
+                  borderTopColor: C.line,
+                }}
+              >
+                <Text style={s.h2}>{trainsetLabel(number)}</Text>
+                <Text style={s.caption}>
+                  {
+                    unitInventoryForTrainset(project.unitInventory, number)
+                      .length
+                  }{" "}
+                  unit/lambung pada master
+                </Text>
+                <Action
+                  title={
+                    editingUnits === number
+                      ? "Tutup daftar unit"
+                      : "Kelola unit"
+                  }
+                  secondary
+                  disabled={busy}
+                  onPress={() => {
+                    setEditingUnits(editingUnits === number ? null : number);
+                    setUnitNumber("");
+                  }}
+                />
+                {editingUnits === number ? (
+                  <View style={{ gap: 7 }}>
+                    <Text style={s.strong}>Nomor unit / lambung</Text>
+                    <Field
+                      accessibilityLabel="Nomor unit/lambung master QE"
+                      value={unitNumber}
+                      onChangeText={setUnitNumber}
+                      placeholder="Contoh: K1-001"
+                      autoCapitalize="characters"
+                      maxLength={80}
+                    />
+                    <Action
+                      title="Tambahkan unit"
+                      secondary
+                      disabled={busy || !unitNumber.trim()}
+                      onPress={addUnit}
+                    />
+                    {unitInventoryForTrainset(
+                      project.unitInventory,
+                      number,
+                    ).map((productNo) => (
+                      <View
+                        key={productNo}
+                        style={{ gap: 4, paddingVertical: 5 }}
+                      >
+                        <Text style={s.strong}>{productNo}</Text>
+                        {published
+                          .find((p) => p.id === project.id)
+                          ?.unitInventory.some(
+                            (i) =>
+                              unitKey(i.trainset, i.productNo) ===
+                              unitKey(number, productNo),
+                          ) ? (
+                          <Text style={s.caption}>Unit sudah diterbitkan.</Text>
+                        ) : (
+                          <Action
+                            title="Hapus unit"
+                            secondary
+                            disabled={busy}
+                            onPress={() => removeUnit(number, productNo)}
+                          />
+                        )}
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                {published
+                  .find((p) => p.id === project.id)
+                  ?.trainsets.some(
+                    (t) => trainsetKey(t) === trainsetKey(number),
+                  ) ? (
+                  <Text style={s.caption}>Trainset sudah diterbitkan.</Text>
+                ) : (
+                  <Action
+                    title="Hapus trainset"
+                    secondary
+                    disabled={busy}
+                    onPress={() => removeTrainset(number)}
+                  />
+                )}
+              </View>
+            ))}
+            {!project.trainsets.length ? (
+              <Text style={s.caption}>
+                Tetapkan trainset sebelum memublikasikan project.
+              </Text>
+            ) : project.trainsets.some(
+                (n) =>
+                  !unitInventoryForTrainset(project.unitInventory, n).length,
+              ) ? (
+              <Text style={s.caption}>
+                Tambahkan minimal satu unit pada setiap trainset sebelum
+                publikasi.
+              </Text>
+            ) : null}
             <Action
               title="Tambah subsystem"
               disabled={busy}
@@ -485,6 +732,11 @@ export default function MasterScreen() {
                 dirty ||
                 !project.revision ||
                 project.revision <= status ||
+                !project.trainsets.length ||
+                project.trainsets.some(
+                  (n) =>
+                    !unitInventoryForTrainset(project.unitInventory, n).length,
+                ) ||
                 !project.forms.length ||
                 project.forms.some((f) => !f.items.some((i) => !i.conditional))
               }

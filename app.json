@@ -2,10 +2,13 @@
   "expo": {
     "name": "ENGTest",
     "slug": "engtest-mobile",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "engtest",
     "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
     "android": {
       "versionCode": 1,
       "softwareKeyboardLayoutMode": "resize"
