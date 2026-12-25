@@ -39,6 +39,12 @@ menggunakan konfigurasi Firebase Web App milik Anda.
 Aktifkan Email/Password pada Firebase Authentication dan buat Cloud Firestore
 `(default)`. Terapkan isi `firestore.rules` melalui Firebase Console.
 
+Akun uji :
+
+qe.coba@ptrekaindo.co.id
+
+qc.coba@ptrekaindo.co.id
+
 ## Alur penggunaan
 
 **QE:** Daftar/login -> tetapkan peran di Console -> Master -> Tambah Project ->
@@ -49,15 +55,15 @@ Pilih Unit/Lambung -> Subsystem -> Checklist -> History/Retest -> Report -> Prev
 
 ## Referensi struktur
 
-| Lokasi              | Fungsi                                          |
-| ------------------- | ----------------------------------------------- |
-| `src/app/`        | Halaman, Expo Router, protected routes          |
-| `src/components/` | Komponen UI bersama                             |
+| Lokasi              | Fungsi                                     |
+| ------------------- | ------------------------------------------ |
+| `src/app/`        | Halaman, Expo Router, protected routes     |
+| `src/components/` | Komponen UI bersama                        |
 | `src/core/`       | Validasi, aturan inspeksi, dan laporan PDF |
-| `src/data/`       | Repository SQLite dan Firestore                 |
-| `src/firebase/`   | Inisialisasi Firebase dan kontrol peran         |
-| `src/store/`      | Redux Toolkit                                   |
-| `assets/`         | Logo dan ikon yang dipakai antarmuka            |
+| `src/data/`       | Repository SQLite dan Firestore            |
+| `src/firebase/`   | Inisialisasi Firebase dan kontrol peran    |
+| `src/store/`      | Redux Toolkit                              |
+| `assets/`         | Logo dan ikon yang dipakai antarmuka       |
 
 ## Developer
 
