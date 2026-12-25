@@ -92,8 +92,6 @@ service cloud.firestore {
         && request.resource.data.productNo == resource.data.productNo;
       allow delete: if false;
     }
-    // Legacy BUILD18 data remains untouched and outside the current catalogue.
-    match /mycMaster/{id} { allow read, write: if false; }
     match /users/{uid}/findings/{resultId} {
       allow read: if isQC(uid);
       allow create: if isQC(uid) && valid(uid,resultId) && request.resource.data.revision == 1;

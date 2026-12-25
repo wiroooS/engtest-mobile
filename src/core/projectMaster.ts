@@ -1,15 +1,9 @@
 // PT Rekaindo Global Jasa - Akbar Januar Prioatmojo
 // Copyright (c) 2026 PT Rekaindo Global Jasa
 // License terms subject to REKA approval.
-import {
-  baselineMaster,
-  MASTER_IDS,
-  type MasterId,
-  type MasterItem,
-} from "./master.ts";
-import { buildCase, caseInput, clean, TEMPLATES } from "./sheets.ts";
+import type { MasterItem } from "./master.ts";
+import { buildCase, caseInput, clean } from "./sheets.ts";
 import type { Phase, ProjectCase, Sheet } from "./types.ts";
-import { REKA_TEMPLATES } from "./rekaTemplates.ts";
 import { trainsetKey, unitKey, type UnitInventoryItem } from "./trainset.ts";
 
 export const PHASES = ["FAT", "SAT", "COMMISSIONING"] as const;
@@ -19,7 +13,6 @@ export type MasterForm = {
   title: string;
   document_no: string;
   revision: number;
-  templateId: MasterId | "";
   items: MasterItem[];
 };
 export type ProjectMaster = {
@@ -103,8 +96,7 @@ export function validateProject(raw: unknown, strict = false): ProjectMaster {
       f.revision < 0 ||
       f.revision > 9999 ||
       !Array.isArray(f.items) ||
-      f.items.length > 200 ||
-      !(f.templateId === "" || MASTER_IDS.includes(f.templateId))
+      f.items.length > 200
     )
       throw Error("Subsystem tidak valid.");
     ids.add(f.id);
@@ -122,13 +114,6 @@ export function validateProject(raw: unknown, strict = false): ProjectMaster {
         typeof i.conditional !== "boolean"
       )
         throw Error("Identitas test item tidak valid.");
-      if (
-        i.id.startsWith("base-") &&
-        (!f.templateId ||
-          !/^base-\d+$/.test(i.id) ||
-          !REKA_TEMPLATES[f.templateId].items[Number(i.id.slice(5))])
-      )
-        throw Error("ID item sumber tidak valid.");
       const item = {
         id: i.id,
         section: text(i.section, "Kelompok", 80, true),
@@ -159,7 +144,6 @@ export function validateProject(raw: unknown, strict = false): ProjectMaster {
       title: text(f.title, "Judul form", 180, true),
       document_no,
       revision: f.revision,
-      templateId: f.templateId,
       items,
     };
   });
@@ -177,19 +161,6 @@ export function validateProject(raw: unknown, strict = false): ProjectMaster {
     throw Error("Project melebihi batas 600 kB.");
   return result;
 }
-export function importForm(id: MasterId, formId: string): MasterForm {
-  const t = TEMPLATES.find((t) => t.id === id);
-  if (!t) throw Error("Template tidak tersedia.");
-  return {
-    id: formId,
-    subsystem: t.subsystem,
-    title: t.title,
-    document_no: t.document_no,
-    revision: t.revision,
-    templateId: id,
-    items: baselineMaster(id).items,
-  };
-}
 export function localProjectId(id: string) {
   return "qe-" + id;
 }
@@ -199,31 +170,26 @@ export function publishedCases(
   pid: string,
   nextId: () => string,
 ): ProjectCase[] {
-  return form.items.map((i) => {
-    const original =
-      form.templateId && i.id.startsWith("base-")
-        ? REKA_TEMPLATES[form.templateId].items[Number(i.id.slice(5))]
-        : undefined;
-    return buildCase(
+  return form.items.map((item) =>
+    buildCase(
       {
         ...caseInput(),
-        ...i,
+        ...item,
         kind: "choice",
         optionA: "OK",
         optionB: "NOK",
         expected: "OK",
         source: {
-          template: form.templateId || "qe",
-          page: original?.page ?? 0,
-          no: original?.no ?? i.code,
+          template: "qe",
+          page: 0,
+          no: item.code,
           document: sheet.document_no,
-          fields: original?.fields,
-          conditional: i.conditional,
+          conditional: item.conditional,
         },
       },
       sheet,
       pid,
       nextId(),
-    );
-  });
+    ),
+  );
 }

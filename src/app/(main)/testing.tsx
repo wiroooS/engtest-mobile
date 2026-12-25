@@ -41,7 +41,6 @@ import { evaluate, summarize, inspectionStatus } from "@/core/catalog";
 import {
   unitLabel,
   expectedLabel,
-  sourceTemplate,
   observationText,
 } from "@/core/sheets";
 import { availableTrainsets, trainsetLabel } from "@/core/trainset";
@@ -85,6 +84,8 @@ export default function Testing() {
     setTrainset(null);
     setUid(null);
     setSid(null);
+    setFilter("Semua");
+
     reset();
   }, [active]);
   const p = projects.find((p) => p.id === active && !p.archived),
@@ -714,11 +715,6 @@ export default function Testing() {
             ) : null}
             {sheet.conditions ? (
               <Text style={s.text}>Kondisi: {sheet.conditions}</Text>
-            ) : null}
-            {["curve", "software"].includes(
-              sourceTemplate(sheet.source_template)?.id || "",
-            ) ? (
-              <Text style={s.caption}>Gunakan HP sesuai izin REKA.</Text>
             ) : null}
           </Card>
           <Choices

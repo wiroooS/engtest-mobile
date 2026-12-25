@@ -3,17 +3,15 @@
 // License terms subject to REKA approval.
 import type { InspectionSnapshot } from "./types.ts";
 import { latestByCase, summarize, inspectionStatus } from "./catalog.ts";
-import { HEADERS, FORM_NUMBER, sourceId, QC_PROJECT } from "./reportSource.ts";
-import { REKA_TEMPLATES } from "./rekaTemplates.ts";
 import { masterRevision } from "./master.ts";
 import {
   displaySection,
   displayInstruction,
   displayItemText,
   attemptLabel,
-  reportNote,
 } from "./presentation.ts";
 import { REPORT_LOGO } from "./reportLogo.ts";
+import { IDENTITY } from "./identity.ts";
 import { ascii, concat, decode64 } from "./binary.ts";
 export const REPORT_FORMAT = "A4L-B19";
 export const MAX_PDF_BYTES = 24 * 1024 * 1024;
@@ -255,11 +253,9 @@ export function buildReport(
   data: InspectionSnapshot,
   photos: Record<string, string>,
 ): Uint8Array {
-  const { sheet, unit, records: results, items: cases } = data,
-    head = HEADERS[sourceId(sheet.source_template)],
-    custom = sheet.source_template.startsWith("qe-project:");
-  if (!head && !custom)
-    throw new Error("Format sumber laporan tidak tersedia.");
+  const { sheet, unit, records: results, items: cases } = data;
+  if (!sheet.source_template.startsWith("qe-project:"))
+    throw new Error("Laporan hanya mendukung master project yang diterbitkan QE.");
   const stats = summarize(cases, results, unit.project_id),
     status = inspectionStatus(stats);
   if (!stats.total || stats.pending || status !== data.status)
@@ -355,35 +351,22 @@ export function buildReport(
     return h;
   }
   function footer() {
-    if (custom) {
-      text(
-        M,
-        27,
-        "ENGTest 1.8.0 / " +
-          REPORT_FORMAT +
-          " | Rev. laporan " +
-          data.revision +
-          " | ID " +
-          data.id,
-        7,
-      );
-      wrap("Form No. " + sheet.document_no, 625, 7)
-        .slice(0, 1)
-        .forEach((l) => text(M, 19, l, 7));
-    } else
-      text(
-        M,
-        19,
-        "Form No. " +
-          FORM_NUMBER +
-          " | ENGTest 1.8.0 / " +
-          REPORT_FORMAT +
-          " | Rev. laporan " +
-          data.revision +
-          " | ID " +
-          data.id,
-        7,
-      );
+    text(
+      M,
+      27,
+      "ENGTest " +
+        IDENTITY.version +
+        " / " +
+        REPORT_FORMAT +
+        " | Rev. laporan " +
+        data.revision +
+        " | ID " +
+        data.id,
+      7,
+    );
+    wrap("Form No. " + sheet.document_no, 625, 7)
+      .slice(0, 1)
+      .forEach((line) => text(M, 19, line, 7));
   }
   function header(first: boolean) {
     y = H - M;
@@ -391,7 +374,7 @@ export function buildReport(
     text(
       M + 145,
       y - 15,
-      head?.kind || "INSPECTION REPORT",
+      "INSPECTION REPORT",
       14,
       true,
       "0.18 0.18 0.50",
@@ -414,10 +397,7 @@ export function buildReport(
     y -= titleLines.length * 14 + 1;
     const rows = [
       [
-        "Project: " +
-          (custom
-            ? sheet.reference
-            : QC_PROJECT + " (sumber " + head?.project + ")"),
+        "Project: " + (sheet.reference || "-"),
         "Product No.: " + unit.product_no,
       ],
       [
@@ -435,29 +415,6 @@ export function buildReport(
       y -= h;
     }
     if (first) {
-      if (head) {
-        y -= 4;
-        rect(M, y, 790, 13, true);
-        text(
-          M + 4,
-          y - 10,
-          "Identitas dokumen sumber (bukan persetujuan rekaman inspeksi ini)",
-          8,
-          true,
-        );
-        y -= 13;
-        for (const [i, label] of [
-          "Prepared By",
-          "Verified By",
-          "Approved By",
-        ].entries()) {
-          const x = M + i * 263,
-            texts = [head.prepared, head.verified, head.approved];
-          text(x + 4, y - 11, label + ": " + texts[i], 9, true);
-          text(x + 4, y - 23, "Tanggal sumber: " + head.dates[i], 8);
-        }
-        y -= 28;
-      }
       for (const s of [
         "Alat ukur / no. seri / kalibrasi: " + data.tools,
         "Kondisi sumber: " + (sheet.conditions || "-"),
@@ -470,13 +427,6 @@ export function buildReport(
                 data.amendment.opened_at,
             ]
           : []),
-        ...(REKA_TEMPLATES[sourceId(sheet.source_template)]?.notes || [])
-          .map((n) => ({
-            section: displaySection(n.section),
-            text: reportNote(n.text),
-          }))
-          .filter((n) => n.text)
-          .map((n) => "Catatan teknis (" + n.section + "): " + n.text),
       ]) {
         for (const l of wrap(s, 780, 8)) {
           if (y < BOTTOM + 25) {

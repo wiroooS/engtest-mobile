@@ -17,13 +17,11 @@ import {
 } from "@/components/ui";
 import {
   PHASES,
-  importForm,
   validateProject,
   type ProjectMaster,
   type MasterForm,
 } from "@/core/projectMaster";
-import { MASTER_IDS, type MasterId, type MasterItem } from "@/core/master";
-import { TEMPLATES } from "@/core/sheets";
+import type { MasterItem } from "@/core/master";
 import {
   expandTrainsetCount,
   trainsetKey,
@@ -54,7 +52,6 @@ const newForm = (): MasterForm => ({
   title: "",
   document_no: "",
   revision: 0,
-  templateId: "",
   items: [],
 });
 const newItem = (): MasterItem => ({
@@ -80,8 +77,7 @@ export default function MasterScreen() {
     [trainsetNumber, setTrainsetNumber] = useState("");
   const [editingUnits, setEditingUnits] = useState<string | null>(null),
     [unitNumber, setUnitNumber] = useState("");
-  const [importing, setImporting] = useState(false),
-    [busy, setBusy] = useState(false),
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const lock = useRef(false);
   async function operate(task: () => Promise<void>) {
@@ -217,10 +213,6 @@ export default function MasterScreen() {
     }
     if (form) {
       setForm(null);
-      return;
-    }
-    if (importing) {
-      setImporting(false);
       return;
     }
     if (project) {
@@ -525,30 +517,6 @@ export default function MasterScreen() {
             </Card>
           ))}
         </>
-      ) : importing ? (
-        <>
-          <Action title="Batal" secondary onPress={leave} />
-          {TEMPLATES.filter((t) => MASTER_IDS.includes(t.id as MasterId)).map(
-            (t) => (
-              <Card key={t.id}>
-                <Text style={s.strong}>{t.subsystem}</Text>
-                <Text style={s.caption}>{t.document_no}</Text>
-                <Action
-                  title="Impor subsystem"
-                  secondary
-                  onPress={() => {
-                    const f = importForm(
-                      t.id as MasterId,
-                      "form-" + randomUUID(),
-                    );
-                    setImporting(false);
-                    setForm(f);
-                  }}
-                />
-              </Card>
-            ),
-          )}
-        </>
       ) : (
         <>
           <Card>
@@ -711,12 +679,6 @@ export default function MasterScreen() {
               title="Tambah subsystem"
               disabled={busy}
               onPress={() => setForm(newForm())}
-            />
-            <Action
-              title="Impor template MYC"
-              secondary
-              disabled={busy}
-              onPress={() => setImporting(true)}
             />
             <Action
               title="Simpan draf"

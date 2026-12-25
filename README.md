@@ -1,11 +1,11 @@
 # ENGTest
 
 **Aplikasi Mobile Engineering Test & Commissioning**
-Versi: **0.1.0** | React Native, Expo Router, TypeScript
+Versi: **1.0.0** | React Native, Expo Router, TypeScript
 
 ENGTest membantu personel **Quality Control (QC)** mencatat hasil pengujian
 subsistem kereta api dan menerbitkan laporan PDF. **Quality Engineer (QE)**
-menyusun project, subsystem, test item, dan acceptance criteria.
+menyusun project, trainset, unit/lambung, subsystem, test item, dan acceptance criteria secara manual.
 
 ## Fitur
 
@@ -30,7 +30,6 @@ inspeksi unit yang sudah terdaftar tetap tersedia pada SQLite secara offline.
 cp .env.example .env.local
 npm install
 npx tsc --noEmit
-npm test
 npx expo start
 ```
 
@@ -43,10 +42,10 @@ Aktifkan Email/Password pada Firebase Authentication dan buat Cloud Firestore
 ## Alur penggunaan
 
 **QE:** Daftar/login -> tetapkan peran di Console -> Master -> Tambah Project ->
-Tambah Subsystem/Test Item -> Simpan Draf -> Publikasikan.
+Tetapkan trainset dan unit/lambung -> Tambah Subsystem/Test Item -> Simpan Draf -> Publikasikan.
 
-**QC:** Daftar/login -> Project -> Muat project terbit -> Daftar unit ->
-Testing -> History/Retest -> Report -> Preview dan Share PDF.
+**QC:** Daftar/login -> Project -> Muat project terbit -> Pilih Trainset ->
+Pilih Unit/Lambung -> Subsystem -> Checklist -> History/Retest -> Report -> Preview dan Share PDF.
 
 ## Referensi struktur
 
@@ -54,7 +53,7 @@ Testing -> History/Retest -> Report -> Preview dan Share PDF.
 | ------------------- | ----------------------------------------------- |
 | `src/app/`        | Halaman, Expo Router, protected routes          |
 | `src/components/` | Komponen UI bersama                             |
-| `src/core/`       | Validasi, aturan inspeksi, laporan dan template |
+| `src/core/`       | Validasi, aturan inspeksi, dan laporan PDF |
 | `src/data/`       | Repository SQLite dan Firestore                 |
 | `src/firebase/`   | Inisialisasi Firebase dan kontrol peran         |
 | `src/store/`      | Redux Toolkit                                   |
