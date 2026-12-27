@@ -1,0 +1,19 @@
+# ENGTest / PT Rekaindo Global Jasa
+node_modules/
+.expo/
+dist/
+coverage/
+.venv/
+__pycache__/
+*.pyc
+.env
+.env*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.apk
+*.aab
+*.log
+.DS_Store
+Thumbs.db
